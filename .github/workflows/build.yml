@@ -12,15 +12,36 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: flutter create --platforms=android --project-name trial_reminder app
+      - run: flutter create --platforms=android --org com.asadwaseem --project-name trial_reminder app
       - run: cp main.dart app/lib/main.dart && rm -rf app/test
       - run: flutter pub add flutter_local_notifications:^20.0.0 flutter_timezone:^5.0.0 timezone shared_preferences
         working-directory: app
       - run: python3 patch.py
-      - run: flutter build apk --release --split-per-abi
+      - name: App icon
         working-directory: app
+        run: |
+          cp ../icon.png icon.png
+          printf 'flutter_launcher_icons:\n  android: true\n  image_path: icon.png\n' > flutter_launcher_icons.yaml
+          flutter pub add dev:flutter_launcher_icons
+          dart run flutter_launcher_icons
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "KEYSTORE_BASE64 secret missing"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > app/android/app/upload.p12
+      - name: Build APK and AAB
+        working-directory: app
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          flutter build apk --release --split-per-abi --build-number ${{ github.run_number }}
+          flutter build appbundle --release --build-number ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: trial-reminder-apk
           path: app/build/app/outputs/flutter-apk/*-release.apk
-
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-reminder-aab
+          path: app/build/app/outputs/bundle/release/app-release.aab
