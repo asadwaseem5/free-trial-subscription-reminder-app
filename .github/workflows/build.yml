@@ -18,12 +18,10 @@ jobs:
         working-directory: app
       - run: python3 patch.py
       - name: App icon
-        working-directory: app
         run: |
-          cp ../icon.png icon.png
-          printf 'flutter_launcher_icons:\n  android: true\n  image_path: icon.png\n' > flutter_launcher_icons.yaml
-          flutter pub add dev:flutter_launcher_icons
-          dart run flutter_launcher_icons
+          for d in app/android/app/src/main/res/mipmap-*; do
+            cp icon.png "$d/ic_launcher.png"
+          done
       - name: Signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
