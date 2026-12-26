@@ -14,7 +14,7 @@ jobs:
           channel: stable
       - run: flutter create --platforms=android --org com.asadwaseem --project-name trial_reminder app
       - run: cp main.dart app/lib/main.dart && rm -rf app/test
-      - run: flutter pub add flutter_local_notifications:^20.0.0 flutter_timezone:^5.0.0 timezone shared_preferences
+      - run: flutter pub add flutter_local_notifications:^20.0.0 flutter_timezone:^5.0.0 timezone shared_preferences unity_ads_plugin
         working-directory: app
       - run: python3 patch.py
       - name: App icon
