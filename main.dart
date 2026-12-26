@@ -20,10 +20,6 @@ Future<void> main() async {
       iOS: DarwinInitializationSettings(),
     ),
   );
-  await UnityAds.init(
-    gameId: '800560315',
-    testMode: false,
-  );
   runApp(MaterialApp(
     title: 'Free Trial Reminder',
     debugShowCheckedModeBanner: false,
@@ -57,11 +53,19 @@ String formatDate(BuildContext c, DateTime d) =>
 
 class _HomePageState extends State<HomePage> {
   List<Map<String, dynamic>> items = [];
+  bool _adsReady = false;
 
   @override
   void initState() {
     super.initState();
     load();
+    UnityAds.init(
+      gameId: '800560315',
+      testMode: true,
+      onComplete: () {
+        if (mounted) setState(() => _adsReady = true);
+      },
+    );
   }
 
   Future<void> load() async {
@@ -211,11 +215,13 @@ class _HomePageState extends State<HomePage> {
         icon: const Icon(Icons.add),
         label: const Text('Add trial'),
       ),
-      bottomNavigationBar: SafeArea(
-        child: UnityBannerAd(
-          placementId: 'BP_Banner_Android',
-        ),
-      ),
+      bottomNavigationBar: _adsReady
+          ? SafeArea(
+              child: UnityBannerAd(
+                placementId: 'BP_Banner_Android',
+              ),
+            )
+          : const SizedBox.shrink(),
       body: items.isEmpty
           ? Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
