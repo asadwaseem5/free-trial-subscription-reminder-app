@@ -2,7 +2,8 @@ from pathlib import Path
 
 m = Path('app/android/app/src/main/AndroidManifest.xml')
 s = m.read_text()
-perms = '''<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+perms = '''<uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application'''
 p = 'com.dexterous.flutterlocalnotifications.'
