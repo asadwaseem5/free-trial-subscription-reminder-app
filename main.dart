@@ -61,7 +61,7 @@ class _HomePageState extends State<HomePage> {
     load();
     UnityAds.init(
       gameId: '800560315',
-      testMode: true,
+      testMode: false,
       onComplete: () {
         if (mounted) setState(() => _adsReady = true);
       },
