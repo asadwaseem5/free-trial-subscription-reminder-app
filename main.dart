@@ -5,6 +5,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+import 'package:unity_ads_plugin/unity_ads_plugin.dart';
 
 final notifications = FlutterLocalNotificationsPlugin();
 
@@ -18,6 +19,10 @@ Future<void> main() async {
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       iOS: DarwinInitializationSettings(),
     ),
+  );
+  await UnityAds.init(
+    gameId: '800560315',
+    testMode: false,
   );
   runApp(MaterialApp(
     title: 'Free Trial Reminder',
@@ -205,6 +210,11 @@ class _HomePageState extends State<HomePage> {
         onPressed: openForm,
         icon: const Icon(Icons.add),
         label: const Text('Add trial'),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: UnityBannerAd(
+          placementId: 'BP_Banner_Android',
+        ),
       ),
       body: items.isEmpty
           ? Center(
