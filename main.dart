@@ -65,7 +65,7 @@ Future<void> main() async {
     onFailed: (error, message) => debugPrint('Ads: $error $message'),
   );
   runApp(MaterialApp(
-    title: 'Free Trial Reminder',
+    title: 'Subscription Reminder',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(colorSchemeSeed: const Color(0xFF00695C)),
     darkTheme: ThemeData(
@@ -300,7 +300,7 @@ class _HomePageState extends State<HomePage> {
                 '${e.key} ${(e.value * months).toStringAsFixed(2)}'.trim())
             .join(' + ');
     return Scaffold(
-      appBar: AppBar(title: const Text('Free Trial Reminder'), actions: [
+      appBar: AppBar(title: const FittedBox(child: Text('Subscription Reminder')), actions: [
         IconButton(
             icon: const Icon(Icons.privacy_tip_outlined),
             tooltip: 'Privacy policy',
