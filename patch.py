@@ -2,8 +2,7 @@ from pathlib import Path
 
 m = Path('app/android/app/src/main/AndroidManifest.xml')
 s = m.read_text()
-perms = '''<uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+perms = '''<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application'''
 p = 'com.dexterous.flutterlocalnotifications.'
@@ -27,7 +26,7 @@ g.write_text(s)
 
 s = m.read_text()
 assert 'android:label="trial_reminder"' in s
-m.write_text(s.replace('android:label="trial_reminder"', 'android:label="Free Trial Reminder"'))
+m.write_text(s.replace('android:label="trial_reminder"', 'android:label="Subscription Reminder"'))
 
 s = g.read_text()
 assert 'buildTypes {' in s and 'getByName("debug")' in s
