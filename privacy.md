@@ -1,10 +1,10 @@
-# Privacy Policy: Free Trial Reminder
+# Privacy Policy: Subscription Reminder
 
-Last updated: 24 December 2026
+Last updated: 28 December 2026
 
-Free Trial Reminder does not collect, send or share your personal data. It has no accounts, ads or analytics.
+Subscription Reminder has no accounts. The names, dates, prices and notes you enter are stored on your device and are not sent to us. They may be included in your device's backup, according to your device settings.
 
-The names, dates and times you enter are stored on your device and are used only to show your list and schedule reminders. They may be included in your device's backup (for example Google backup), according to your device settings.
+This app shows ads from Unity Ads, which may collect device information such as the advertising ID to deliver and measure ads. See Unity's privacy policy: https://unity.com/legal/privacy-policy
 
 Notification permission is used only to show your reminders.
 
