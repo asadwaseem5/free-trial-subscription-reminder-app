@@ -7,6 +7,8 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:unity_ads_plugin/unity_ads_plugin.dart';
 
+final notifications = FlutterLocalNotificationsPlugin();
+
 // Testing: true. Set to false only for the build you publish.
 const adTestMode = true;
 const gameId = '800560315';
