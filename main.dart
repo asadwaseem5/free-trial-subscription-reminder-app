@@ -93,8 +93,17 @@ class HomePage extends StatefulWidget {
 }
 
 typedef Item = Map<String, dynamic>;
+
+/// Reads the number from text such as "Rs. 1,500" or "$9,99".
+double? parsePrice(String text) {
+  var n = RegExp(r'\d[\d,]*(\.\d+)?').firstMatch(text)?.group(0);
+  if (n == null) return null;
+  n = RegExp(r'^\d+,\d{1,2}$').hasMatch(n)
+      ? n.replaceAll(',', '.')
+      : n.replaceAll(',', '');
+  return double.tryParse(n);
+}
 const reminderChoices = {168: '7 days', 72: '3 days', 24: '1 day', 3: '3 hours'};
-const currencies = ['\$', '€', '£', 'Rs', '₹', 'AED', 'SAR'];
 const cycles = {'once': 'Trial only', 'month': 'Monthly', 'year': 'Yearly'};
 
 String formatDate(BuildContext c, DateTime d) =>
@@ -239,7 +248,7 @@ class _HomePageState extends State<HomePage> {
       );
 
   double monthly(Item item) {
-    final price = (item['price'] as num?)?.toDouble() ?? 0;
+    final price = parsePrice('${item['price'] ?? ''}') ?? 0;
     return switch (item['cycle']) {
       'month' => price,
       'year' => price / 12,
@@ -250,7 +259,7 @@ class _HomePageState extends State<HomePage> {
   Widget card(Item item) {
     final date = nextDate(item);
     final left = date.difference(DateTime.now());
-    final price = item['price'] as num?;
+    final price = '${item['price'] ?? ''}';
     final note = item['note'] as String? ?? '';
     final status = left.isNegative
         ? 'Ended'
@@ -258,7 +267,7 @@ class _HomePageState extends State<HomePage> {
             ? 'Due soon'
             : '${left.inDays} days left';
     final lines = [
-      '$status • ${cycles[item['cycle'] ?? 'once']}${price == null ? '' : ' • ${item['currency'] ?? ''} $price'}',
+      '$status • ${cycles[item['cycle'] ?? 'once']}${price.isEmpty ? '' : ' • $price'}',
       formatDate(context, date),
       if (note.isNotEmpty) note,
     ];
@@ -286,19 +295,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final totals = <String, double>{};
-    for (final i in items) {
-      if (monthly(i) > 0) {
-        final c = i['currency'] as String? ?? '';
-        totals[c] = (totals[c] ?? 0) + monthly(i);
-      }
-    }
-    String money(int months) => totals.isEmpty
-        ? '0'
-        : totals.entries
-            .map((e) =>
-                '${e.key} ${(e.value * months).toStringAsFixed(2)}'.trim())
-            .join(' + ');
+    final total = items.fold<double>(0, (sum, i) => sum + monthly(i));
     return Scaffold(
       appBar: AppBar(title: const FittedBox(child: Text('Subscription Reminder')), actions: [
         IconButton(
@@ -329,9 +326,9 @@ class _HomePageState extends State<HomePage> {
                 Card(
                   color: Theme.of(context).colorScheme.primaryContainer,
                   child: ListTile(
-                    title: Text('Monthly cost: ${money(1)}'),
+                    title: Text('Monthly cost: ${total.toStringAsFixed(2)}'),
                     subtitle: Text(
-                        'Yearly: ${money(12)} • ${items.length} tracked'),
+                        'Yearly: ${(total * 12).toStringAsFixed(2)} • ${items.length} tracked'),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -356,7 +353,6 @@ class _TrialFormState extends State<TrialForm> {
   DateTime? date;
   TimeOfDay? time;
   String cycle = 'once';
-  String currency = currencies.first;
   Set<int> remind = {24};
   String? error;
 
@@ -364,14 +360,7 @@ class _TrialFormState extends State<TrialForm> {
   void initState() {
     super.initState();
     final item = widget.item;
-    if (item == null) {
-      SharedPreferences.getInstance().then((prefs) {
-        final last = prefs.getString('currency');
-        if (last != null && mounted) setState(() => currency = last);
-      });
-      return;
-    }
-    currency = item['currency'] as String? ?? currencies.first;
+    if (item == null) return;
     name.text = item['name'] as String;
     price.text = item['price']?.toString() ?? '';
     note.text = item['note'] as String? ?? '';
@@ -417,15 +406,12 @@ class _TrialFormState extends State<TrialForm> {
       setState(() => error = 'This time has already passed');
       return;
     }
-    SharedPreferences.getInstance()
-        .then((prefs) => prefs.setString('currency', currency));
     Navigator.pop<Item>(context, {
       'name': title,
       'end': end.toIso8601String(),
       'cycle': cycle,
-      'price': double.tryParse(price.text.trim().replaceAll(',', '.')),
+      'price': price.text.trim(),
       'note': note.text.trim(),
-      'currency': currency,
       'remind': remind.toList(),
     });
   }
@@ -450,18 +436,7 @@ class _TrialFormState extends State<TrialForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           field(name, 'Subscription name'),
-          const Text('Currency'),
-          Wrap(spacing: 8, children: [
-            for (final c in currencies)
-              ChoiceChip(
-                label: Text(c),
-                selected: currency == c,
-                onSelected: (_) => setState(() => currency = c),
-              ),
-          ]),
-          const SizedBox(height: 12),
-          field(price, 'Price after trial (optional)',
-              const TextInputType.numberWithOptions(decimal: true)),
+          field(price, 'Price after trial (optional)', TextInputType.text),
           field(note, 'How to cancel / notes (optional)'),
           SegmentedButton<String>(
             segments: [
