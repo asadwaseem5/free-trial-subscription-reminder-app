@@ -7,7 +7,48 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:unity_ads_plugin/unity_ads_plugin.dart';
 
-final notifications = FlutterLocalNotificationsPlugin();
+// Testing: true. Set to false only for the build you publish.
+const adTestMode = true;
+const gameId = '800560315';
+const bannerId = 'BP_Banner_Android';
+
+const interstitialId = 'BP_Interstitial_Android';
+
+final adsReady = ValueNotifier(false);
+bool interstitialLoaded = false;
+DateTime? lastInterstitial;
+
+void loadInterstitial() {
+  UnityAds.load(
+    placementId: interstitialId,
+    onComplete: (_) => interstitialLoaded = true,
+    onFailed: (_, __, ___) => interstitialLoaded = false,
+  );
+}
+
+/// Only after every 3rd save, and at most once every 10 minutes.
+Future<void> maybeShowInterstitial() async {
+  final prefs = await SharedPreferences.getInstance();
+  final saves = (prefs.getInt('saves') ?? 0) + 1;
+  await prefs.setInt('saves', saves);
+  final recent = lastInterstitial != null &&
+      DateTime.now().difference(lastInterstitial!).inMinutes < 10;
+  if (saves % 3 != 0 || recent) return;
+  if (!interstitialLoaded) {
+    if (adsReady.value) loadInterstitial();
+    return;
+  }
+  // Let the user see the "Saved" message first.
+  await Future.delayed(const Duration(seconds: 2));
+  interstitialLoaded = false;
+  lastInterstitial = DateTime.now();
+  UnityAds.showVideoAd(
+    placementId: interstitialId,
+    onComplete: (_) => loadInterstitial(),
+    onSkipped: (_) => loadInterstitial(),
+    onFailed: (_, __, ___) => loadInterstitial(),
+  );
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,6 +60,15 @@ Future<void> main() async {
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       iOS: DarwinInitializationSettings(),
     ),
+  );
+  UnityAds.init(
+    gameId: gameId,
+    testMode: adTestMode,
+    onComplete: () {
+      adsReady.value = true;
+      loadInterstitial();
+    },
+    onFailed: (error, message) => debugPrint('Ads: $error $message'),
   );
   runApp(MaterialApp(
     title: 'Free Trial Reminder',
@@ -48,92 +98,123 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+typedef Item = Map<String, dynamic>;
+const reminderChoices = {168: '7 days', 72: '3 days', 24: '1 day', 3: '3 hours'};
+const cycles = {'once': 'Trial only', 'month': 'Monthly', 'year': 'Yearly'};
+
 String formatDate(BuildContext c, DateTime d) =>
     '${MaterialLocalizations.of(c).formatMediumDate(d)}, ${TimeOfDay.fromDateTime(d).format(c)}';
 
+DateTime addMonths(DateTime d, int n) {
+  final last = DateTime(d.year, d.month + n + 1, 0).day;
+  return DateTime(d.year, d.month + n, d.day > last ? last : d.day, d.hour,
+      d.minute);
+}
+
+/// Trial end, or the next renewal once the trial has ended.
+DateTime nextDate(Item item, [int skip = 0]) {
+  final end = DateTime.parse(item['end'] as String);
+  final step = {'month': 1, 'year': 12}[item['cycle']];
+  if (step == null) return end;
+  var n = 0;
+  while (!addMonths(end, n * step).isAfter(DateTime.now())) {
+    n++;
+  }
+  return addMonths(end, (n + skip) * step);
+}
+
+Future<void> reschedule(List<Item> items) async {
+  await notifications.cancelAll();
+  final due = <(DateTime, String, String)>[];
+  for (final item in items) {
+    final hours = List<int>.from(item['remind'] as List? ?? [24]);
+    final repeats = (item['cycle'] ?? 'once') == 'once' ? 1 : 3;
+    for (var i = 0; i < repeats; i++) {
+      final date = nextDate(item, i);
+      for (final h in hours) {
+        final at = date.subtract(Duration(hours: h));
+        if (at.isAfter(DateTime.now())) {
+          final note = item['note'] as String? ?? '';
+          due.add((
+            at,
+            '${item['name']}: ${reminderChoices[h]} left',
+            note.isEmpty ? 'Cancel now if you do not want to pay.' : note
+          ));
+        }
+      }
+    }
+  }
+  due.sort((a, b) => a.$1.compareTo(b.$1));
+  var id = 0;
+  for (final (at, title, text) in due.take(60)) {
+    await notifications.zonedSchedule(
+      id: id++,
+      title: title,
+      body: text,
+      scheduledDate: tz.TZDateTime.from(at, tz.local),
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails('trials', 'Trial reminders',
+            importance: Importance.high, priority: Priority.high),
+        iOS: DarwinNotificationDetails(),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+    );
+  }
+}
+
 class _HomePageState extends State<HomePage> {
-  List<Map<String, dynamic>> items = [];
-  bool _adsReady = false;
+  List<Item> items = [];
 
   @override
   void initState() {
     super.initState();
     load();
-    UnityAds.init(
-      gameId: '800560315',
-      testMode: false,
-      onComplete: () {
-        if (mounted) setState(() => _adsReady = true);
-      },
-    );
   }
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('items');
     if (raw == null || !mounted) return;
-    setState(() => items = List<Map<String, dynamic>>.from(jsonDecode(raw)));
+    setState(() => items = List<Item>.from(jsonDecode(raw)));
+    await reschedule(items);
   }
 
-  Future<void> persist() async {
+  Future<void> commit() async {
+    items.sort((a, b) => nextDate(a).compareTo(nextDate(b)));
+    setState(() {});
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('items', jsonEncode(items));
+    await reschedule(items);
   }
 
-  Future<void> openForm([Map<String, dynamic>? item]) async {
-    final data = await showModalBottomSheet<(String, DateTime)>(
+  Future<void> openForm([Item? item]) async {
+    final data = await showModalBottomSheet<Item>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       builder: (_) => TrialForm(item: item),
     );
-    if (data == null || !mounted) return;
-    final (title, end) = data;
-    final id = item?['id'] as int? ??
-        DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    await notifications.cancel(id: id);
-    final remindAt = end.subtract(const Duration(hours: 24));
-    var result = 'Saved. We will remind you 24 hours before it ends.';
-
-    if (remindAt.isBefore(DateTime.now())) {
-      result = 'Saved, but less than 24 hours are left, so no reminder was set';
-    } else if (!await askPermission()) {
-      result = 'Saved, but notifications are turned off';
-    } else {
-      await notifications.zonedSchedule(
-        id: id,
-        title: '$title free trial',
-        body: 'Your $title free trial ends in 24 hours',
-        scheduledDate: tz.TZDateTime.from(remindAt, tz.local),
-        notificationDetails: const NotificationDetails(
-          android: AndroidNotificationDetails('trials', 'Trial reminders',
-              importance: Importance.high, priority: Priority.high),
-          iOS: DarwinNotificationDetails(),
-        ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      );
-    }
-
-    if (!mounted) return;
-    setState(() {
-      items.removeWhere((e) => e['id'] == id);
-      items.add({'id': id, 'name': title, 'end': end.toIso8601String()});
-      items.sort((a, b) => (a['end'] as String).compareTo(b['end'] as String));
-    });
-    await persist();
+    if (data == null) return;
+    final allowed = await askPermission();
+    if (item != null) items.remove(item);
+    items.add(data);
+    await commit();
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(result)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(allowed
+              ? 'Saved'
+              : 'Saved, but notifications are turned off')));
+      maybeShowInterstitial();
     }
   }
 
-  Future<void> remove(Map<String, dynamic> item) async {
+  Future<void> remove(Item item) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Delete ${item['name']}?'),
-        content: const Text('Its reminder will also be cancelled.'),
+        content: const Text('Its reminders will also be cancelled.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, false),
@@ -145,10 +226,8 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (ok != true) return;
-    await notifications.cancel(id: item['id'] as int);
-    if (!mounted) return;
-    setState(() => items.remove(item));
-    await persist();
+    items.remove(item);
+    await commit();
   }
 
   void showPrivacy() => showDialog(
@@ -156,7 +235,7 @@ class _HomePageState extends State<HomePage> {
         builder: (c) => AlertDialog(
           title: const Text('Privacy policy'),
           content: const Text(
-              'This app does not collect or share your data. Your trials are stored on your device and may be included in your device backup. Uninstalling the app removes them from the device.'),
+              'This app shows ads from Unity Ads, which may collect device information such as the advertising ID. Your entries, prices and notes are not sent by us and are stored on your device and may be included in your device backup. Uninstalling the app removes them from the device.'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(c), child: const Text('Close')),
@@ -164,29 +243,38 @@ class _HomePageState extends State<HomePage> {
         ),
       );
 
-  Widget card(Map<String, dynamic> item) {
-    final colors = Theme.of(context).colorScheme;
-    final end = DateTime.parse(item['end'] as String);
-    final left = end.difference(DateTime.now());
+  double monthly(Item item) {
+    final price = (item['price'] as num?)?.toDouble() ?? 0;
+    return switch (item['cycle']) {
+      'month' => price,
+      'year' => price / 12,
+      _ => 0,
+    };
+  }
+
+  Widget card(Item item) {
+    final date = nextDate(item);
+    final left = date.difference(DateTime.now());
+    final price = item['price'] as num?;
+    final note = item['note'] as String? ?? '';
     final status = left.isNegative
         ? 'Ended'
         : left.inHours < 24
-            ? 'Ends soon'
-            : '${left.inDays} ${left.inDays == 1 ? 'day' : 'days'} left';
-    final title = item['name'] as String;
+            ? 'Due soon'
+            : '${left.inDays} days left';
+    final lines = [
+      '$status • ${cycles[item['cycle'] ?? 'once']}${price == null ? '' : ' • $price'}',
+      formatDate(context, date),
+      if (note.isNotEmpty) note,
+    ];
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: ListTile(
         contentPadding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
-        leading: CircleAvatar(
-          backgroundColor: colors.primaryContainer,
-          child: Text(title.characters.first.toUpperCase()),
-        ),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Text('$status\n${formatDate(context, end)}',
-            style: TextStyle(
-                color: left.inHours < 24 ? colors.error : null)),
-        isThreeLine: true,
+        title: Text(item['name'] as String,
+            style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(lines.join('\n')),
+        onTap: () => openForm(item),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
           IconButton(
               icon: const Icon(Icons.edit_outlined),
@@ -203,6 +291,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    final total = items.fold<double>(0, (sum, i) => sum + monthly(i));
     return Scaffold(
       appBar: AppBar(title: const Text('Free Trial Reminder'), actions: [
         IconButton(
@@ -210,33 +299,37 @@ class _HomePageState extends State<HomePage> {
             tooltip: 'Privacy policy',
             onPressed: showPrivacy),
       ]),
+      bottomNavigationBar: ValueListenableBuilder<bool>(
+        valueListenable: adsReady,
+        builder: (_, ready, __) => ready
+            ? SafeArea(
+                child: SizedBox(
+                    height: 50,
+                    child: Center(
+                        child: UnityBannerAd(placementId: bannerId))))
+            : const SizedBox.shrink(),
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: openForm,
         icon: const Icon(Icons.add),
-        label: const Text('Add trial'),
+        label: const Text('Add'),
       ),
-      bottomNavigationBar: _adsReady
-          ? SafeArea(
-              child: UnityBannerAd(
-                placementId: 'BP_Banner_Android',
-              ),
-            )
-          : const SizedBox.shrink(),
       body: items.isEmpty
-          ? Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.notifications_active_outlined,
-                    size: 72, color: Theme.of(context).colorScheme.primary),
-                const SizedBox(height: 16),
-                Text('No trials yet',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 8),
-                const Text('Add one and get reminded before you pay.'),
-              ]),
-            )
+          ? const Center(child: Text('Add your first trial or subscription.'))
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-              children: [for (final item in items) card(item)],
+              children: [
+                Card(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  child: ListTile(
+                    title: Text('Monthly cost: ${total.toStringAsFixed(2)}'),
+                    subtitle: Text(
+                        'Yearly: ${(total * 12).toStringAsFixed(2)} • ${items.length} tracked'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final item in items) card(item),
+              ],
             ),
     );
   }
@@ -244,15 +337,19 @@ class _HomePageState extends State<HomePage> {
 
 class TrialForm extends StatefulWidget {
   const TrialForm({super.key, this.item});
-  final Map<String, dynamic>? item;
+  final Item? item;
   @override
   State<TrialForm> createState() => _TrialFormState();
 }
 
 class _TrialFormState extends State<TrialForm> {
   final name = TextEditingController();
+  final price = TextEditingController();
+  final note = TextEditingController();
   DateTime? date;
   TimeOfDay? time;
+  String cycle = 'once';
+  Set<int> remind = {24};
   String? error;
 
   @override
@@ -261,24 +358,28 @@ class _TrialFormState extends State<TrialForm> {
     final item = widget.item;
     if (item == null) return;
     name.text = item['name'] as String;
+    price.text = item['price']?.toString() ?? '';
+    note.text = item['note'] as String? ?? '';
     date = DateTime.parse(item['end'] as String);
     time = TimeOfDay.fromDateTime(date!);
+    cycle = item['cycle'] as String? ?? 'once';
+    remind = Set<int>.from(item['remind'] as List? ?? [24]);
   }
 
   @override
   void dispose() {
     name.dispose();
+    price.dispose();
+    note.dispose();
     super.dispose();
   }
 
   Future<void> pickDate() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
     final picked = await showDatePicker(
       context: context,
-      initialDate: date != null && !date!.isBefore(today) ? date! : today,
-      firstDate: today,
-      lastDate: today.add(const Duration(days: 1825)),
+      initialDate: date ?? DateTime.now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now().add(const Duration(days: 1825)),
     );
     if (picked != null) setState(() => date = picked);
   }
@@ -297,12 +398,30 @@ class _TrialFormState extends State<TrialForm> {
     }
     final end = DateTime(
         date!.year, date!.month, date!.day, time!.hour, time!.minute);
-    if (end.isBefore(DateTime.now())) {
+    if (cycle == 'once' && end.isBefore(DateTime.now())) {
       setState(() => error = 'This time has already passed');
       return;
     }
-    Navigator.pop(context, (title, end));
+    Navigator.pop<Item>(context, {
+      'name': title,
+      'end': end.toIso8601String(),
+      'cycle': cycle,
+      'price': double.tryParse(price.text.trim().replaceAll(',', '.')),
+      'note': note.text.trim(),
+      'remind': remind.toList(),
+    });
   }
+
+  Widget field(TextEditingController c, String label, [TextInputType? type]) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          keyboardType: type,
+          decoration: InputDecoration(
+              labelText: label, border: const OutlineInputBorder()),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -312,38 +431,47 @@ class _TrialFormState extends State<TrialForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(widget.item == null ? 'Add trial' : 'Edit trial',
-              style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 16),
-          TextField(
-            controller: name,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-                labelText: 'Subscription name', border: OutlineInputBorder()),
+          field(name, 'Subscription name'),
+          field(price, 'Price after trial (optional)',
+              const TextInputType.numberWithOptions(decimal: true)),
+          field(note, 'How to cancel / notes (optional)'),
+          SegmentedButton<String>(
+            segments: [
+              for (final e in cycles.entries)
+                ButtonSegment(value: e.key, label: Text(e.value))
+            ],
+            selected: {cycle},
+            onSelectionChanged: (v) => setState(() => cycle = v.first),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: pickDate,
             icon: const Icon(Icons.calendar_today),
             label: Text(date == null
-                ? 'Trial end date'
+                ? 'Trial end / renewal date'
                 : MaterialLocalizations.of(context).formatMediumDate(date!)),
           ),
-          const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: pickTime,
             icon: const Icon(Icons.access_time),
-            label: Text(time == null ? 'Trial end time' : time!.format(context)),
+            label: Text(time == null ? 'Time' : time!.format(context)),
           ),
+          const SizedBox(height: 8),
+          const Text('Remind me before'),
+          Wrap(spacing: 8, children: [
+            for (final e in reminderChoices.entries)
+              FilterChip(
+                label: Text(e.value),
+                selected: remind.contains(e.key),
+                onSelected: (on) => setState(
+                    () => on ? remind.add(e.key) : remind.remove(e.key)),
+              ),
+          ]),
           if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(error!,
-                  style:
-                      TextStyle(color: Theme.of(context).colorScheme.error)),
-            ),
-          const SizedBox(height: 16),
-          FilledButton(onPressed: submit, child: const Text('Save trial')),
+            Text(error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: submit, child: const Text('Save')),
         ],
       ),
     );
